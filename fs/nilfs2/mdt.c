@@ -602,16 +602,41 @@ nilfs_mdt_get_frozen_buffer(struct inode *inode, struct buffer_head *bh)
 	return bh_frozen;
 }
 
-static void nilfs_release_frozen_buffers(struct nilfs_shadow_map *shadow)
+static void nilfs_release_frozen_buffers(struct inode *inode,
+					struct nilfs_shadow_map *shadow)
 {
 	struct list_head *head = &shadow->frozen_buffers;
-	struct buffer_head *bh;
+	unsigned int blkbits = inode->i_blkbits;
 
 	while (!list_empty(head)) {
-		bh = list_first_entry(head, struct buffer_head,
-				      b_assoc_buffers);
-		list_del_init(&bh->b_assoc_buffers);
-		brelse(bh); /* drop ref-count to make it releasable */
+		struct buffer_head *bh_frozen, *bh;
+		struct page *page;
+		unsigned int n;
+
+		bh_frozen = list_first_entry(head, struct buffer_head,
+					b_assoc_buffers);
+
+		/*
+		 * Clear the nilfs_redirected flag from the primary buffer head
+		 * corresponding to bh_frozen to ensure that the flag does not
+		 * remain on the non-shadow DAT blocks when a GC operation
+		 * terminates due to an error.
+		 */
+		page = find_lock_page(inode->i_mapping,
+				bh_frozen->b_page->index);
+		if (page) {
+			if (page_has_buffers(page)) {
+				n = bh_offset(bh_frozen) >> blkbits;
+				bh = nilfs_page_get_nth_block(page, n);
+				clear_buffer_nilfs_redirected(bh);
+				brelse(bh);
+			}
+			unlock_page(page);
+			put_page(page);
+		}
+
+		list_del_init(&bh_frozen->b_assoc_buffers);
+		brelse(bh_frozen); /* drop ref-count to make it releasable */
 	}
 }
 
@@ -653,7 +678,7 @@ void nilfs_mdt_clear_shadow_map(struct inode *inode)
 	struct inode *shadow_btnc_inode = NILFS_I(shadow->inode)->i_assoc_inode;
 
 	down_write(&mi->mi_sem);
-	nilfs_release_frozen_buffers(shadow);
+	nilfs_release_frozen_buffers(inode, shadow);
 	truncate_inode_pages(shadow->inode->i_mapping, 0);
 	truncate_inode_pages(shadow_btnc_inode->i_mapping, 0);
 	up_write(&mi->mi_sem);
