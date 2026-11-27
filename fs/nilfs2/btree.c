@@ -2372,6 +2372,12 @@ static int nilfs_btree_assign_gc(struct nilfs_bmap *btree,
 	return 0;
 }
 
+static void nilfs_btree_undo_assign_gc(struct nilfs_bmap *btree,
+				struct buffer_head *bh)
+{
+	nilfs_dat_undo_move(nilfs_bmap_get_dat(btree), bh->b_blocknr);
+}
+
 static int nilfs_btree_mark(struct nilfs_bmap *btree, __u64 key, int level)
 {
 	struct buffer_head *bh;
@@ -2417,6 +2423,7 @@ static const struct nilfs_bmap_operations nilfs_btree_ops = {
 	.bop_lookup_dirty_buffers =	nilfs_btree_lookup_dirty_buffers,
 
 	.bop_assign		=	nilfs_btree_assign,
+	.bop_undo_assign	=	NULL,
 	.bop_mark		=	nilfs_btree_mark,
 
 	.bop_seek_key		=	nilfs_btree_seek_key,
@@ -2439,6 +2446,7 @@ static const struct nilfs_bmap_operations nilfs_btree_ops_gc = {
 	.bop_lookup_dirty_buffers =	nilfs_btree_lookup_dirty_buffers,
 
 	.bop_assign		=	nilfs_btree_assign_gc,
+	.bop_undo_assign	=	nilfs_btree_undo_assign_gc,
 	.bop_mark		=	NULL,
 
 	.bop_seek_key		=	NULL,

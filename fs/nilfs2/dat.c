@@ -382,6 +382,67 @@ int nilfs_dat_move(struct inode *dat, __u64 vblocknr, sector_t blocknr)
 }
 
 /**
+ * nilfs_dat_undo_move - undo the change to the block number
+ * @dat:      DAT file inode
+ * @vblocknr: virtual block number
+ *
+ * nilfs_dat_undo_move() restores the original physical block number for
+ * @vblocknr from the frozen DAT entry buffer in the shadow mapping, if such
+ * a saved buffer exists and is marked uptodate; otherwise, it does nothing.
+ */
+void nilfs_dat_undo_move(struct inode *dat, __u64 vblocknr)
+{
+	struct buffer_head *entry_bh, *saved_bh;
+	int ret;
+
+	if (WARN_ON_ONCE(!nilfs_doing_gc()))
+		return;
+
+	ret = nilfs_palloc_get_entry_block(dat, vblocknr, 0, &entry_bh);
+	if (ret < 0) {
+		if (unlikely(ret != -ENOENT)) {
+			nilfs_warn(dat->i_sb,
+				"%s: error %d loading the entry block for vblocknr = %llu",
+				__func__, ret, (unsigned long long)vblocknr);
+		}
+		return;
+	}
+
+	if (!buffer_nilfs_redirected(entry_bh))
+		goto release_entry_bh;
+
+	saved_bh = nilfs_mdt_get_frozen_buffer(dat, entry_bh);
+	if (!saved_bh)
+		goto release_entry_bh;
+
+	if (likely(buffer_uptodate(saved_bh))) {
+		struct nilfs_dat_entry *entry, *saved_entry;
+		__le64 cur_blocknr, orig_blocknr;
+		void *kaddr, *kaddr2;
+
+		kaddr = kmap_atomic(entry_bh->b_page);
+		kaddr2 = kmap_atomic(saved_bh->b_page);
+		entry = nilfs_palloc_block_get_entry(
+			dat, vblocknr, entry_bh, kaddr);
+		saved_entry = nilfs_palloc_block_get_entry(
+			dat, vblocknr, saved_bh, kaddr2);
+		cur_blocknr = entry->de_blocknr;
+		entry->de_blocknr = orig_blocknr = saved_entry->de_blocknr;
+		kunmap_atomic(kaddr2);
+		kunmap_atomic(kaddr);
+		if (cur_blocknr != orig_blocknr) {
+			mark_buffer_dirty(entry_bh);
+			nilfs_mdt_mark_dirty(dat);
+		}
+	}
+
+	brelse(saved_bh);
+
+release_entry_bh:
+	brelse(entry_bh);
+}
+
+/**
  * nilfs_dat_translate - translate a virtual block number to a block number
  * @dat: DAT file inode
  * @vblocknr: virtual block number
