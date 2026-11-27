@@ -355,6 +355,86 @@ int nilfs_dat_freev(struct inode *dat, __u64 *vblocknrs, size_t nitems)
 }
 
 /**
+ * nilfs_dat_cancel_freev - undo removal of DAT entries
+ * @dat:       DAT file inode
+ * @vblocknrs: array of virtual block numbers
+ * @nitems:    number of virtual block numbers
+ *
+ * nilfs_dat_cancel_freev() restores freed virtual block numbers specified by
+ * @vblocknrs and @nitems from the shadow mapping.
+ */
+void nilfs_dat_cancel_freev(struct inode *dat, __u64 *vblocknrs, size_t nitems)
+{
+	unsigned long entries_per_block = NILFS_MDT(dat)->mi_entries_per_block;
+	unsigned int entry_size = NILFS_MDT(dat)->mi_entry_size;
+	struct buffer_head *entry_bh = NULL, *saved_bh = NULL;
+	struct nilfs_palloc_req req;
+	__u64 start_vblocknr = 0, end_vblocknr = 0;
+	size_t i;
+
+	for (i = 0; i < nitems; i++) {
+		struct nilfs_dat_entry *entry, *saved_entry;
+		void *kaddr, *kaddr2;
+		int ret;
+
+		req.pr_entry_nr = vblocknrs[i];
+		ret = nilfs_palloc_prepare_alloc_entry(dat, &req, false);
+		if (ret < 0)
+			continue;
+
+		if (req.pr_entry_nr != vblocknrs[i])
+			goto abort_alloc_entry;
+
+		if (!saved_bh || vblocknrs[i] < start_vblocknr ||
+			vblocknrs[i] >= end_vblocknr) {
+			u64 rem;
+
+			brelse(saved_bh);
+			saved_bh = NULL;
+			brelse(entry_bh);
+			entry_bh = NULL;
+
+			ret = nilfs_dat_prepare_entry(dat, &req, true);
+			if (ret < 0)
+				goto abort_alloc_entry;
+
+			entry_bh = req.pr_entry_bh;
+
+			saved_bh = nilfs_mdt_get_frozen_buffer(dat, entry_bh);
+			if (!saved_bh) {
+				brelse(entry_bh);
+				entry_bh = NULL;
+				goto abort_alloc_entry;
+			}
+
+			div64_u64_rem(vblocknrs[i], entries_per_block, &rem);
+			start_vblocknr = vblocknrs[i] - rem;
+			end_vblocknr = start_vblocknr + entries_per_block;
+		}
+
+		kaddr = kmap_atomic(saved_bh->b_page);
+		kaddr2 = kmap_atomic(entry_bh->b_page);
+		saved_entry = nilfs_palloc_block_get_entry(
+			dat, vblocknrs[i], saved_bh, kaddr);
+		entry = nilfs_palloc_block_get_entry(
+			dat, vblocknrs[i], entry_bh, kaddr2);
+		memcpy(entry, saved_entry, entry_size);
+		kunmap_atomic(kaddr2);
+		kunmap_atomic(kaddr);
+
+		mark_buffer_dirty(entry_bh);
+		nilfs_palloc_commit_alloc_entry(dat, &req);
+		continue;
+
+abort_alloc_entry:
+		nilfs_palloc_abort_alloc_entry(dat, &req);
+	}
+
+	brelse(saved_bh);
+	brelse(entry_bh);
+}
+
+/**
  * nilfs_dat_move - change a block number
  * @dat: DAT file inode
  * @vblocknr: virtual block number

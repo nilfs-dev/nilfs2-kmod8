@@ -1930,8 +1930,12 @@ static void nilfs_segctor_abort_construction(struct nilfs_sc_info *sci,
 	if (list_empty(&logs))
 		return; /* if the first segment buffer preparation failed */
 
-	if (nilfs_doing_gc())
+	if (nilfs_doing_gc()) {
 		nilfs_cancel_block_relocation(&logs);
+		nilfs_dat_cancel_freev(nilfs->ns_dat, sci->sc_freevblks,
+				sci->sc_nfreevblks);
+	}
+
 	nilfs_cancel_segusage(&logs, nilfs->ns_sufile);
 	nilfs_free_incomplete_logs(&logs, nilfs);
 
@@ -2643,6 +2647,8 @@ int nilfs_clean_segments(struct super_block *sb, struct nilfs_argv *argv,
 
 	sci->sc_freesegs = kbufs[4];
 	sci->sc_nfreesegs = argv[4].v_nmembs;
+	sci->sc_freevblks = kbufs[2];
+	sci->sc_nfreevblks = argv[2].v_nmembs;
 	sci->sc_subuf = subuf;
 	list_splice_tail_init(&nilfs->ns_gc_inodes, &sci->sc_gc_inodes);
 
@@ -2674,6 +2680,8 @@ int nilfs_clean_segments(struct super_block *sb, struct nilfs_argv *argv,
 
  out_unlock:
 	sci->sc_subuf = NULL;
+	sci->sc_freevblks = NULL;
+	sci->sc_nfreevblks = 0;
 	sci->sc_freesegs = NULL;
 	sci->sc_nfreesegs = 0;
 	list_splice_tail_init(&sci->sc_gc_inodes, &nilfs->ns_gc_inodes);
