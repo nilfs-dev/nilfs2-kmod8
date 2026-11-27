@@ -141,6 +141,7 @@ unsigned long nilfs_sufile_get_ncleansegs(struct inode *sufile)
  * @nsegs: size of @segnumv array
  * @create: creation flag
  * @ndone: place to store number of modified segments on @segnumv
+ * @suv: buffer for saving or restoring segment usage entries
  * @dofunc: primitive operation for the update
  *
  * Description: nilfs_sufile_updatev() repeatedly calls @dofunc
@@ -159,15 +160,17 @@ unsigned long nilfs_sufile_get_ncleansegs(struct inode *sufile)
  * * %-ENOMEM	- Insufficient memory available.
  */
 int nilfs_sufile_updatev(struct inode *sufile, __u64 *segnumv, size_t nsegs,
-			 int create, size_t *ndone,
+			 int create, size_t *ndone, void *suv,
 			 void (*dofunc)(struct inode *, __u64,
 					struct buffer_head *,
-					struct buffer_head *))
+					struct buffer_head *, void *))
 {
 	struct buffer_head *header_bh, *bh;
 	unsigned long blkoff, prev_blkoff;
 	__u64 *seg;
 	size_t nerr = 0, n = 0;
+	size_t susz = NILFS_MDT(sufile)->mi_entry_size;
+	void *su;
 	int ret = 0;
 
 	if (unlikely(nsegs == 0))
@@ -197,8 +200,8 @@ int nilfs_sufile_updatev(struct inode *sufile, __u64 *segnumv, size_t nsegs,
 	if (ret < 0)
 		goto out_header;
 
-	for (;;) {
-		dofunc(sufile, *seg, header_bh, bh);
+	for (su = suv; ; su = su ? su + susz : NULL) {
+		dofunc(sufile, *seg, header_bh, bh, su);
 
 		if (++seg >= segnumv + nsegs)
 			break;
@@ -229,7 +232,7 @@ int nilfs_sufile_updatev(struct inode *sufile, __u64 *segnumv, size_t nsegs,
 int nilfs_sufile_update(struct inode *sufile, __u64 segnum, int create,
 			void (*dofunc)(struct inode *, __u64,
 				       struct buffer_head *,
-				       struct buffer_head *))
+				       struct buffer_head *, void *))
 {
 	struct buffer_head *header_bh, *bh;
 	int ret;
@@ -247,7 +250,7 @@ int nilfs_sufile_update(struct inode *sufile, __u64 segnum, int create,
 
 	ret = nilfs_sufile_get_segment_usage_block(sufile, segnum, create, &bh);
 	if (!ret) {
-		dofunc(sufile, segnum, header_bh, bh);
+		dofunc(sufile, segnum, header_bh, bh, NULL);
 		brelse(bh);
 	}
 	brelse(header_bh);
@@ -400,7 +403,7 @@ int nilfs_sufile_alloc(struct inode *sufile, __u64 *segnump)
 
 void nilfs_sufile_do_cancel_free(struct inode *sufile, __u64 segnum,
 				 struct buffer_head *header_bh,
-				 struct buffer_head *su_bh)
+				 struct buffer_head *su_bh, void *buf)
 {
 	struct nilfs_segment_usage *su;
 	void *kaddr;
@@ -413,6 +416,8 @@ void nilfs_sufile_do_cancel_free(struct inode *sufile, __u64 segnum,
 		kunmap_atomic(kaddr);
 		return;
 	}
+	if (buf)
+		memcpy(su, buf, NILFS_MDT(sufile)->mi_entry_size);
 	nilfs_segment_usage_set_dirty(su);
 	kunmap_atomic(kaddr);
 
@@ -425,7 +430,7 @@ void nilfs_sufile_do_cancel_free(struct inode *sufile, __u64 segnum,
 
 void nilfs_sufile_do_scrap(struct inode *sufile, __u64 segnum,
 			   struct buffer_head *header_bh,
-			   struct buffer_head *su_bh)
+			   struct buffer_head *su_bh, void *buf)
 {
 	struct nilfs_segment_usage *su;
 	void *kaddr;
@@ -456,7 +461,7 @@ void nilfs_sufile_do_scrap(struct inode *sufile, __u64 segnum,
 
 void nilfs_sufile_do_free(struct inode *sufile, __u64 segnum,
 			  struct buffer_head *header_bh,
-			  struct buffer_head *su_bh)
+			  struct buffer_head *su_bh, void *buf)
 {
 	struct nilfs_segment_usage *su;
 	void *kaddr;
@@ -479,6 +484,8 @@ void nilfs_sufile_do_free(struct inode *sufile, __u64 segnum,
 		nilfs_warn(sufile->i_sb, "free unallocated segment %llu",
 			   (unsigned long long)segnum);
 
+	if (buf)
+		memcpy(buf, su, NILFS_MDT(sufile)->mi_entry_size);
 	nilfs_segment_usage_set_clean(su);
 	kunmap_atomic(kaddr);
 	mark_buffer_dirty(su_bh);
@@ -641,7 +648,7 @@ int nilfs_sufile_get_stat(struct inode *sufile, struct nilfs_sustat *sustat)
 
 void nilfs_sufile_do_set_error(struct inode *sufile, __u64 segnum,
 			       struct buffer_head *header_bh,
-			       struct buffer_head *su_bh)
+			       struct buffer_head *su_bh, void *buf)
 {
 	struct nilfs_segment_usage *su;
 	void *kaddr;
