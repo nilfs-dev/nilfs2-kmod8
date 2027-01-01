@@ -1,3 +1,56 @@
+nilfs2-kmod8-1.32  Fri Jan 1, 2027 JST
+
+	* backport a series of GC error-handling fixes to safely roll back
+	  GC-specific state changes on log write failure and avoid infinite
+	  retry loops:
+	  - nilfs2: fix leak of gc inodes on error
+	  - nilfs2: cancel the relocation of GC-targeted blocks if log writing
+	    fails
+	  - nilfs2: restore segment usage from the save buffer when aborting GC
+	  - nilfs2: drop redirected buffer flag from DAT when clearing shadow
+	    map
+	  - nilfs2: save DAT entry blocks to shadow mapping before freeing
+	  - nilfs2: restore removed DAT entries when aborting GC
+	  - nilfs2: free virtual block numbers just before collecting DAT
+	    changes
+	  - nilfs2: avoid infinite retry loop on GC failure
+
+	* backport a fix to zero-fill post-EOF data on mmap writes and file
+	  size extensions to comply with POSIX requirements:
+	  - nilfs2: zero-fill post-EOF data on mmap write and size extension
+
+	* backport a fix to count newly allocated buffers dirtied by a short
+	  copy in nilfs_write_end(), preventing inaccurate free space tracking:
+	  - nilfs2: count new blocks that a short copy leaves dirty
+
+	* backport a fix to report mapping errors (such as those recorded by
+	  memory_failure()) from fsync():
+	  - nilfs2: report mapping errors from fsync()
+
+	* backport a fix to prevent unreferenced, stale B-tree node pages
+	  (folios) from lingering in the page cache when block size differs
+	  from page size:
+	  - nilfs2: prevent stale B-tree node pages from lingering in page
+	    cache
+
+	* backport a fix to validate segment summary header and data sizes
+	  before recovery to avoid BUG_ON() or out-of-bounds accesses on
+	  corrupted images:
+	  - nilfs2: validate segment summary sizes before recovery
+
+	* backport a fix for slab-use-after-free issues when freeing device
+	  sysfs containers by waiting for kobject release completions:
+	  - nilfs2: wait for sysfs kobject release before freeing containers
+
+	* backport a portion of a patch series fixing or improving kernel-doc
+	  comments, to resolve dependency issues for maintenance backports:
+	  - nilfs2: describe the members of nilfs_bmap_operations structure
+	  - nilfs2: correct return value kernel-doc descriptions for bmap
+	    functions
+	  - nilfs2: correct return value kernel-doc descriptions for sufile
+	  - nilfs2: correct return value kernel-doc descriptions for metadata
+	    files
+
 nilfs2-kmod8-1.31  Sat Oct 24, 2026 JST
 
 	* backport a fix to prevent out-of-bounds memory reads in readdir by
